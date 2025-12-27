@@ -29,10 +29,23 @@ public class LibraryService {
     if (!memberRepository.existsById(memberId)) {
       return Result.failure("MEMBER_NOT_FOUND");
     }
+
+    Book entity = book.get();
+
+    if (entity.getLoanedTo() != null) {
+      return Result.failure("ALREADY_LOANED");
+    }
+    if (!entity.getReservationQueue().isEmpty()
+        && !memberId.equals(entity.getReservationQueue().get(0))) {
+      return Result.failure("RESERVED_BY_ANOTHER");
+    }
     if (!canMemberBorrow(memberId)) {
       return Result.failure("BORROW_LIMIT");
     }
-    Book entity = book.get();
+    if (!entity.getReservationQueue().isEmpty()) {
+      entity.getReservationQueue().remove(0);
+    }
+  
     entity.setLoanedTo(memberId);
     entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
     bookRepository.save(entity);
@@ -42,17 +55,37 @@ public class LibraryService {
   public ResultWithNext returnBook(String bookId, String memberId) {
     Optional<Book> book = bookRepository.findById(bookId);
     if (book.isEmpty()) {
-      return ResultWithNext.failure();
+        return ResultWithNext.failure();
     }
 
     Book entity = book.get();
+
+    if (!memberId.equals(entity.getLoanedTo())) {
+        return ResultWithNext.failure();
+    }
+
     entity.setLoanedTo(null);
     entity.setDueDate(null);
-    String nextMember =
-        entity.getReservationQueue().isEmpty() ? null : entity.getReservationQueue().get(0);
+
+    while (!entity.getReservationQueue().isEmpty()) {
+        String nextMember = entity.getReservationQueue().get(0); 
+
+        if (!memberRepository.existsById(nextMember) || !canMemberBorrow(nextMember)) {
+            entity.getReservationQueue().remove(0); 
+            continue;
+        }
+
+        entity.setLoanedTo(nextMember);
+        entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
+        bookRepository.save(entity);
+
+        return ResultWithNext.success(nextMember);
+    }
+
     bookRepository.save(entity);
-    return ResultWithNext.success(nextMember);
-  }
+    return ResultWithNext.success(null);
+}
+
 
   public Result reserveBook(String bookId, String memberId) {
     Optional<Book> book = bookRepository.findById(bookId);
@@ -64,7 +97,26 @@ public class LibraryService {
     }
 
     Book entity = book.get();
-    entity.getReservationQueue().add(memberId);
+
+    if (memberId.equals(entity.getLoanedTo())) {
+      return Result.failure("ALREADY_LOANED_BY_YOU");
+    }
+
+    if (entity.getReservationQueue().contains(memberId)) {
+      return Result.failure("ALREADY_RESERVED");
+    }
+    if (entity.getLoanedTo() == null) {
+      if (!canMemberBorrow(memberId)) {
+        return Result.failure("BORROW_LIMIT");
+      }
+      entity.setLoanedTo(memberId);
+      entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
+    } else {
+      entity.getReservationQueue().add(memberId);
+    }
+
+  
+   
     bookRepository.save(entity);
     return Result.success();
   }
